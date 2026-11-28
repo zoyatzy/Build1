@@ -1,0 +1,154 @@
+# 📱 BUILD APK FLUTTER — 5 SERVER GITHUB (ANTI-TABRAKAN)
+
+Fitur ini bikin bot bisa **build file ZIP project Flutter jadi APK** lewat **GitHub Actions**,
+pakai **5 server GitHub** sekaligus. Bot **otomatis mencari server yang kosong** (idle),
+jadi build tidak antre dan tidak saling menimpa.
+
+---
+
+## 1. Kenapa 5 server?
+
+| Server | Fungsi |
+| --- | --- |
+| server-1 .. server-5 | 5 repo GitHub terpisah, masing-masing punya PAT sendiri |
+
+- 1 build = 1 server. Tidak ada 2 build di server yang sama bersamaan.
+- Kalau server 1 & 2 sibuk, bot otomatis pakai server 3, dst.
+- Kalau 5-nya sibuk, bot bilang *"semua server sedang sibuk"* — **tidak memaksakan** build.
+
+---
+
+## 2. Cara kerja otomatis (singkat)
+
+```
+User kirim ZIP  →  bot cek 5 server (GitHub Actions API)
+                        │
+                        ├─ server dengan 0 run aktif → IDLE 🟢
+                        └─ server dengan run in_progress/queued → SIBUK 🔴
+                        │
+                 pilih server idle yang paling lama tidak dipakai
+                        │
+                 lock server (60 menit)
+                        │
+                 upload ZIP ke branch unik: ubot-build/<build-id>
+                        │
+                 trigger workflow (input zip_path + build_id)
+                        │
+                 workflow: unzip → flutter pub get → flutter build apk --release
+                        │
+                 release tag: ubot-<build-id> + file .apk
+                        │
+                 bot unduh APK → kirim ke chat
+```
+
+**Anti-tabrakan:**
+1. Hanya server **idle** (0 run aktif) yang dipakai.
+2. **Lock** server selama build berjalan (tidak bisa dipakai user lain).
+3. **Branch unik per build** → ZIP tidak pernah menimpa build lain.
+4. Workflow pakai `concurrency.group: ubot-apk-<build_id>` → GitHub juga tidak menjalankan job yang sama bersamaan.
+
+---
+
+## 3. Setup (sekali saja)
+
+### a. Buat 5 repo GitHub
+Buat 5 repository di GitHub (boleh kosong, public/private). Contoh:
+`ubot-build-1`, `ubot-build-2`, `ubot-build-3`, `ubot-build-4`, `ubot-build-5`.
+
+### b. Buat 5 token (PAT)
+`https://github.com/settings/tokens` → **Generate new token (classic)** → centang:
+- ✅ `repo`
+- ✅ `workflow`
+
+Simpan 5 token (biasanya `ghp_...` atau `github_pat_...`).
+
+### c. Daftarkan lewat bot (manager / userbot)
+
+**Di bot manager (chat private):**
+```
+/addgithub server-1 | ghp_TOKEN1 | username | ubot-build-1 | ubot-build-apk.yml | main
+/addgithub server-2 | ghp_TOKEN2 | username | ubot-build-2 | ubot-build-apk.yml | main
+/addgithub server-3 | ghp_TOKEN3 | username | ubot-build-3 | ubot-build-apk.yml | main
+/addgithub server-4 | ghp_TOKEN4 | username | ubot-build-4 | ubot-build-apk.yml | main
+/addgithub server-5 | ghp_TOKEN5 | username | ubot-build-5 | ubot-build-apk.yml | main
+```
+
+**Di userbot:**
+```
+.addgithub server-1 | ghp_TOKEN1 | username | ubot-build-1 | ubot-build-apk.yml | main
+```
+(sdst. sampai 5 server)
+
+> Maksimal **5 server** per akun. Slot diisi otomatis 1..5.
+
+### d. Workflow
+Bot **otomatis meng-install** file workflow ke repo:
+`.github/workflows/ubot-build-apk.yml`
+
+Kalau token tidak punya scope `workflow`, install manual:
+salin isi `templates/build-apk.workflow.yml` → commit ke tiap repo.
+
+---
+
+## 4. Cara pakai
+
+### Dari menu utama (bot manager)
+1. Tekan **📱 Build APK** di menu utama.
+2. Tekan **🚀 Build APK** → bot minta file ZIP.
+3. Kirim file `.zip` project Flutter (maks **50 MB**).
+4. Tekan **🚀 Build APK Sekarang**.
+5. Bot pilih server kosong otomatis → kirim link run.
+6. Setelah selesai, **APK otomatis dikirim ke chat**.
+
+Tombol lain:
+- **📋 Daftar Server** — status 🟢 idle / 🔴 sibuk, pilih server manual, hapus server.
+- **➕ Tambah Server** — panduan + format command.
+- **📦 Hasil Build** — riwayat build, tekan untuk kirim ulang APK.
+- **ℹ️ Cara Pakai** — panduan lengkap.
+
+### Dari userbot
+```
+.buildapk namaapp          → reply file .zip dulu, atau tanpa reply = build source repo
+.listgithub                → daftar server + status idle/sibuk
+.buildstatus               → status semua server
+.buildresult               → kirim APK hasil build terakhir
+.buildcancel <slot|runid>  → batalkan build
+.buildhelp                 → panduan
+```
+
+---
+
+## 5. Input workflow
+
+| Input | Wajib | Keterangan |
+| --- | --- | --- |
+| `app_name` | tidak | Nama app (dipakai untuk nama file APK) |
+| `zip_path` | tidak | Path ZIP di repo. Kosong = build source repo |
+| `build_id` | tidak | ID unik dari bot (untuk concurrency & release tag) |
+| `requester` | tidak | ID Telegram pemilik build |
+
+---
+
+## 6. Troubleshooting
+
+| Gejala | Penyebab | Solusi |
+| --- | --- | --- |
+| `401` / token salah | PAT salah/revoked | Buat PAT baru, `.editgithub <slot> \| token=...` |
+| `403` / `Resource not accessible` | Token tidak punya scope `workflow` | Tambah scope `workflow`, atau install workflow manual |
+| `404` repo/branch | Owner/repo/branch salah | Cek `.listgithub`, perbaiki `.editgithub` |
+| Semua server sibuk | 5 repo sedang build | Tunggu, atau tambah server lain (maks 5) |
+| ZIP ditolak | Bukan ZIP / > 50 MB | Kompres ulang, maks 50 MB |
+| Build gagal `pubspec.yaml tidak ditemukan` | ZIP bukan project Flutter | Pastikan ada `pubspec.yaml` di dalam ZIP |
+| APK tidak terkirim | Release belum dibuat | Cek `.buildlog <run_id>` / link GitHub |
+
+---
+
+## 7. File yang berubah
+
+| File | Perubahan |
+| --- | --- |
+| `lib/githubBuildStore.js` | 5 server + lock + riwayat build |
+| `lib/githubBuild.js` | Client GitHub: idle check, upload ZIP, dispatch, release |
+| `ubot-plugins/buildapk.js` | Plugin userbot + pilih server kosong |
+| `index.js` | Tombol **📱 Build APK** di menu utama + tab build + watcher |
+| `templates/build-apk.workflow.yml` | Template workflow (auto-install) |
